@@ -21,6 +21,8 @@ def call(Map config = [:]) {
         passwordVariable: 'GIT_PASSWORD'
     )]) {
         sh """
+            set -e
+
             git config user.name "${gitUserName}"
             git config user.email "${gitUserEmail}"
 
@@ -40,25 +42,29 @@ def call(Map config = [:]) {
             # Check whether any changes were made
             if git diff --quiet; then
                 echo "No changes to commit"
-            else
-                git add "${manifestsPath}"/*.yaml
-                git commit -m "Update image tags to ${imageTag} and ensure correct domain [ci skip]"
+                exit 0
+            fi
 
-                # Use Jenkins credentials securely without storing the token in Git remote URL
-                cat > .git-askpass.sh <<'EOF'
+            git add "${manifestsPath}"/*.yaml
+
+            git commit -m "Update image tags to ${imageTag} and ensure correct domain [ci skip]"
+
+            # Create a temporary authentication script
+            cat > .git-askpass.sh <<'EOF'
 #!/bin/sh
-case "$1" in
-    *Username*) printf '%s\\n' "$GIT_USERNAME" ;;
-    *Password*) printf '%s\\n' "$GIT_PASSWORD" ;;
+case "\\$1" in
+    *Username*) printf '%s\\\\n' "\\$GIT_USERNAME" ;;
+    *Password*) printf '%s\\\\n' "\\$GIT_PASSWORD" ;;
 esac
 EOF
 
-                chmod 700 .git-askpass.sh
-                set +x
-                trap 'rm -f .git-askpass.sh' EXIT
+            chmod 700 .git-askpass.sh
 
-                GIT_ASKPASS="$PWD/.git-askpass.sh" GIT_TERMINAL_PROMPT=0 git push origin HEAD:${gitBranch}
-            fi
+            # Push securely using Jenkins credentials
+            set +x
+            trap 'rm -f .git-askpass.sh' EXIT
+
+            GIT_ASKPASS="\\$PWD/.git-askpass.sh" GIT_TERMINAL_PROMPT=0 git push origin HEAD:${gitBranch}
         """
     }
 }
